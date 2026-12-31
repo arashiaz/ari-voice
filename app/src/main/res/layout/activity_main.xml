@@ -1,5 +1,5 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:orientation="vertical" android:layout_width="match_parent"
+    android:id="@+id/root" android:orientation="vertical" android:layout_width="match_parent"
     android:layout_height="match_parent" android:layoutDirection="rtl"
     android:background="@color/page_bg">
 
@@ -151,6 +151,16 @@
                 <Button android:id="@+id/accessibility" android:layout_width="match_parent"
                     android:layout_height="52dp" android:layout_marginTop="8dp"
                     android:text="تنظیمات دسترس‌پذیری (اختیاری)" android:textAllCaps="false" />
+                <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:layout_marginTop="22dp" android:text="دسترسی سریع"
+                    android:textSize="20sp" android:textStyle="bold" android:textColor="@color/text_primary" />
+                <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="سه راه برای گفتن فرمان از هر جا: کاشی «فرمان صوتی آری‌ویس» در تنظیمات سریع (کنار وای‌فای و بلوتوث)، ویجت آری‌ویس روی صفحهٔ اصلی، و دکمهٔ کناری شناور لبهٔ صفحه. دکمهٔ کناری به سرویس دسترس‌پذیری نیاز دارد."
+                    android:textColor="@color/text_secondary" android:textSize="14sp" />
+                <Button android:id="@+id/edgeToggle" android:layout_width="match_parent"
+                    android:layout_height="52dp" android:layout_marginTop="8dp"
+                    android:text="@string/edge_off" android:textAllCaps="false" />
                 <LinearLayout android:orientation="vertical" android:padding="18dp"
                     android:layout_marginTop="20dp" android:background="@drawable/card"
                     android:layout_width="match_parent" android:layout_height="wrap_content">

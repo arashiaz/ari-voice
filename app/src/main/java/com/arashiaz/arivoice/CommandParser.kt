@@ -17,19 +17,39 @@ sealed interface VoiceCommand {
     data object Back : VoiceCommand
     data object Home : VoiceCommand
     data object Notifications : VoiceCommand
+    // Device commands that need no screen reading. Calls and SMS always show the target first.
+    data class Call(val target: String) : VoiceCommand
+    data class Sms(val target: String, val body: String) : VoiceCommand
+    data class SetAlarm(val hour: Int, val minute: Int) : VoiceCommand
+    data class SetTimer(val seconds: Int) : VoiceCommand
+    data class Flashlight(val on: Boolean) : VoiceCommand
+    data class Volume(val action: VolumeAction) : VoiceCommand
+    data class SettingsPanel(val panel: PanelKind) : VoiceCommand
+    data object TellTime : VoiceCommand
+    data object TellDate : VoiceCommand
+    data object Battery : VoiceCommand
+    data object TakePhoto : VoiceCommand
+    // Global actions performed by the accessibility service.
+    data object Screenshot : VoiceCommand
+    data object LockScreen : VoiceCommand
+    data object Recents : VoiceCommand
 }
 
 enum class MediaAction { PLAY, PAUSE, NEXT, PREVIOUS }
+enum class VolumeAction { UP, DOWN, MUTE, UNMUTE }
+enum class PanelKind { WIFI, BLUETOOTH, INTERNET, DISPLAY, LOCATION, SOUND }
 
 object CommandParser {
     fun normalize(text: String): String = text.lowercase()
-        .replace('ي', 'ی').replace('ك', 'ک').replace('ة', 'ه')
+        .replace('ي', 'ی').replace('ك', 'ک').replace('ة', 'ه').replace('ى', 'ی').replace('ۀ', 'ه')
+        .replace('أ', 'ا').replace('إ', 'ا')
         .replace(Regex("[\\u064b-\\u065f\\u0670]"), "")
         .replace('\u200c', ' ').replace(Regex("\\s+"), " ").trim()
 
     fun parse(input: String): VoiceCommand? {
         val s = normalize(input).trimEnd('؟', '?', '.', '،')
         if (s.isBlank()) return null
+        DeviceCommandParser.parse(s, input)?.let { return it }
         if (s in listOf("موزیک پخش کن", "موزیک رو پخش کن", "موزیک پلی کن", "آهنگ پلی کن", "آهنگ پخش کن", "موسیقی پخش کن", "پخش موزیک", "play music", "play song")) return VoiceCommand.Media(MediaAction.PLAY)
         if (s in listOf("موزیک رو قطع کن", "موزیک را قطع کن", "آهنگ رو قطع کن", "موزیک مکث", "pause music", "pause song")) return VoiceCommand.Media(MediaAction.PAUSE)
         if (s in listOf("آهنگ بعدی", "موزیک بعدی", "برو آهنگ بعدی", "next song", "next track")) return VoiceCommand.Media(MediaAction.NEXT)
