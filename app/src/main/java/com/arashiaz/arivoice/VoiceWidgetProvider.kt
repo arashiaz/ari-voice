@@ -30,8 +30,7 @@ class VoiceWidgetProvider : AppWidgetProvider() {
             val toggle = Intent(context, VoiceWidgetProvider::class.java).setAction(ACTION_TOGGLE_EDGE)
             setOnClickPendingIntent(R.id.widgetEdge, PendingIntent.getBroadcast(context, 2,
                 toggle, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
-            setTextViewText(R.id.widgetEdge, context.getString(
-                if (QuickAccess.edgeEnabled(context)) R.string.edge_on else R.string.edge_off))
+            setTextViewText(R.id.widgetEdge, context.getString(QuickAccess.edgeLabel(context)))
         }
 
         fun refresh(context: Context) {

@@ -8,6 +8,7 @@
     <string name="widget_description">یک لمس برای گفتن فرمان، و روشن/خاموش کردن دکمهٔ کناری</string>
     <string name="edge_on">دکمهٔ کناری: روشن</string>
     <string name="edge_off">دکمهٔ کناری: خاموش</string>
+    <string name="edge_waiting">دکمهٔ کناری: منتظر فعال‌شدن دسترس‌پذیری</string>
     <string name="edge_description">فرمان صوتی آری‌ویس</string>
     <string-array name="voice_languages">
         <item>فارسی</item>

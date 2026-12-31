@@ -29,6 +29,7 @@ import android.widget.Button
 import android.widget.Spinner
 import android.view.View
 import android.widget.EditText
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.Toast
 import java.io.File
@@ -66,6 +67,10 @@ class MainActivity : Activity() {
     private lateinit var askButton: Button
     private lateinit var voiceDownload: Button
     private lateinit var aiDownload: Button
+    private lateinit var voiceProgress: ProgressBar
+    private lateinit var voiceDownloadStatus: TextView
+    private lateinit var aiProgress: ProgressBar
+    private lateinit var accessibilitySettingsState: TextView
     @Volatile private var downloadCancelled = false
     private var downloadBusy = false
     private var aiBusy = false
@@ -100,6 +105,10 @@ class MainActivity : Activity() {
         askButton = findViewById(R.id.askAi)
         voiceDownload = findViewById(R.id.downloadVoice)
         aiDownload = findViewById(R.id.downloadAi)
+        voiceProgress = findViewById(R.id.voiceProgress)
+        voiceDownloadStatus = findViewById(R.id.voiceDownloadStatus)
+        aiProgress = findViewById(R.id.aiProgress)
+        accessibilitySettingsState = findViewById(R.id.accessibilitySettingsState)
         configureNavigation()
         findViewById<Button>(R.id.cancelWorkflow).setOnClickListener { cancelActiveWorkflow() }
         findViewById<Button>(R.id.activityCancel).setOnClickListener { cancelActiveWorkflow() }
@@ -119,7 +128,7 @@ class MainActivity : Activity() {
             }, REQUEST_AI)
         }
         voiceDownload.setOnClickListener {
-            if (downloadBusy) { downloadCancelled = true; return@setOnClickListener }
+            if (downloadBusy) { confirmCancelDownload(); return@setOnClickListener }
             val language = selectedLanguage
             val size = if (language == SpeechLanguage.PERSIAN) "۵۳" else "۴۰"
             AlertDialog.Builder(this).setTitle("دریافت مدل گفتار")
@@ -128,7 +137,7 @@ class MainActivity : Activity() {
                 .setNegativeButton("انصراف", null).show()
         }
         aiDownload.setOnClickListener {
-            if (downloadBusy) { downloadCancelled = true; return@setOnClickListener }
+            if (downloadBusy) { confirmCancelDownload(); return@setOnClickListener }
             AlertDialog.Builder(this).setTitle("دریافت هوش مصنوعی آفلاین")
                 .setMessage("مدل رسمی Qwen حدود ۴۹۱ مگابایت است. دانلود ممکن است از اینترنت همراه شما حجم مصرف کند. فقط فایل مدل دریافت می‌شود؛ سؤال‌های شما ارسال نمی‌شوند. ادامه؟")
                 .setPositiveButton("دریافت") { _, _ -> downloadModel(true, selectedLanguage) }
@@ -165,10 +174,7 @@ class MainActivity : Activity() {
             }
             startActivityForResult(intent, REQUEST_MODEL)
         }
-        findViewById<Button>(R.id.accessibility).setOnClickListener {
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            setStatus("در تنظیمات، سرویس «کنترل اختیاری برنامه‌ها با آری‌ویس» را فعال کنید.")
-        }
+        findViewById<Button>(R.id.accessibility).setOnClickListener { showAccessibilityGuide() }
         findViewById<Button>(R.id.edgeToggle).setOnClickListener { toggleEdgeButton() }
         findViewById<Button>(R.id.customize).setOnClickListener { choosePersonalizedName() }
         findViewById<Button>(R.id.removeNickname).setOnClickListener { removePersonalizedName() }
@@ -200,8 +206,60 @@ class MainActivity : Activity() {
         super.onResume()
         if (::accessibilityState.isInitialized) updateAccessibilityStatus()
         if (::status.isInitialized) renderWorkflow()
-        findViewById<Button>(R.id.edgeToggle)?.setText(
-            if (QuickAccess.edgeEnabled(this)) R.string.edge_on else R.string.edge_off)
+        findViewById<Button>(R.id.edgeToggle)?.setText(QuickAccess.edgeLabel(this))
+        VoiceWidgetProvider.refresh(this)
+    }
+
+    /**
+     * Phones hide third-party accessibility services in different places, so explain the exact
+     * steps first, then open the list with our service highlighted where the system supports it.
+     */
+    private fun showAccessibilityGuide() {
+        if (VoiceAccessibilityService.active != null) {
+            setStatus("سرویس دسترس‌پذیری آری‌ویس فعال است.")
+            AlertDialog.Builder(this).setTitle("دسترس‌پذیری فعال است")
+                .setMessage("سرویس «${getString(R.string.accessibility_name)}» روشن است. برای خاموش‌کردن آن، در تنظیمات همان کلید را خاموش کنید.")
+                .setPositiveButton("بازکردن تنظیمات") { _, _ -> openAccessibilitySettings() }
+                .setNegativeButton("باشه", null).show()
+            return
+        }
+        val serviceName = getString(R.string.accessibility_name)
+        AlertDialog.Builder(this).setTitle("فعال‌کردن دسترس‌پذیری آری‌ویس")
+            .setMessage(
+                "در صفحه‌ای که باز می‌شود:\n\n" +
+                "۱. به پایین صفحه بروید تا بخش «برنامه‌های دانلودشده» یا «سرویس‌های نصب‌شده» را ببینید. " +
+                "(در بعضی گوشی‌ها اول باید زبانهٔ «عمومی» یا گزینهٔ «برنامه‌های نصب‌شده» را بزنید.)\n\n" +
+                "۲. روی «$serviceName» بزنید.\n\n" +
+                "۳. کلید بالای صفحه را روشن کنید و «اجازه» بدهید، سپس با دکمهٔ برگشت به آری‌ویس برگردید.\n\n" +
+                "اگر کلید خاکستری بود یا پیام «تنظیم محدودشده» آمد: دکمهٔ «اطلاعات برنامه» را بزنید، " +
+                "منوی سه‌نقطه (⋮) بالای صفحه ← «اجازه دادن به تنظیمات محدودشده»، و دوباره امتحان کنید. " +
+                "این محدودیت اندروید برای برنامه‌هایی است که خارج از فروشگاه نصب شده‌اند."
+            )
+            .setPositiveButton("بازکردن تنظیمات") { _, _ -> openAccessibilitySettings() }
+            .setNeutralButton("اطلاعات برنامه") { _, _ ->
+                try {
+                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+                } catch (_: Exception) { setStatus("صفحهٔ اطلاعات برنامه باز نشد.") }
+            }
+            .setNegativeButton("بعداً", null).show()
+    }
+
+    private fun openAccessibilitySettings() {
+        val component = ComponentName(this, VoiceAccessibilityService::class.java).flattenToString()
+        val highlight = Bundle().apply { putString(":settings:fragment_args_key", component) }
+        val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+            // Understood by AOSP-based Settings to scroll to and highlight our entry; ignored elsewhere.
+            putExtra(":settings:fragment_args_key", component)
+            putExtra(":settings:show_fragment_args", highlight)
+        }
+        try { startActivity(intent) } catch (_: Exception) { setStatus("تنظیمات دسترس‌پذیری باز نشد.") }
+    }
+
+    private fun confirmCancelDownload() {
+        AlertDialog.Builder(this).setTitle("لغو دانلود؟")
+            .setMessage("دانلود در حال انجام است و پیشرفت آن زیر همین دکمه نمایش داده می‌شود. مطمئنید می‌خواهید لغو شود؟")
+            .setPositiveButton("بله، لغو کن") { _, _ -> downloadCancelled = true }
+            .setNegativeButton("ادامهٔ دانلود", null).show()
     }
 
     /** targetSdk 35 draws edge-to-edge; keep content clear of the status and navigation bars. */
@@ -217,13 +275,13 @@ class MainActivity : Activity() {
     private fun toggleEdgeButton() {
         val enable = !QuickAccess.edgeEnabled(this)
         QuickAccess.setEdgeEnabled(this, enable)
-        findViewById<Button>(R.id.edgeToggle).setText(if (enable) R.string.edge_on else R.string.edge_off)
+        findViewById<Button>(R.id.edgeToggle).setText(QuickAccess.edgeLabel(this))
         if (enable && VoiceAccessibilityService.active == null) {
-            AlertDialog.Builder(this).setTitle("دکمهٔ کناری به دسترس‌پذیری نیاز دارد")
-                .setMessage("دکمهٔ شناور لبهٔ صفحه با سرویس دسترس‌پذیری آری‌ویس نمایش داده می‌شود. پس از فعال‌کردن آن در تنظیمات، دکمه خودش ظاهر می‌شود.")
-                .setPositiveButton("بازکردن تنظیمات") { _, _ -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+            AlertDialog.Builder(this).setTitle("یک قدم دیگر مانده")
+                .setMessage("دکمهٔ شناور لبهٔ صفحه از طریق سرویس دسترس‌پذیری آری‌ویس نمایش داده می‌شود. تا آن سرویس روشن نشود، دکمه‌ای نمی‌بینید. همین حالا راهنمای فعال‌سازی را باز کنم؟")
+                .setPositiveButton("راهنمای فعال‌سازی") { _, _ -> showAccessibilityGuide() }
                 .setNegativeButton("بعداً", null).show()
-        } else setStatus(if (enable) "دکمهٔ کناری روشن شد." else "دکمهٔ کناری خاموش شد.")
+        } else setStatus(if (enable) "دکمهٔ کناری روشن شد؛ آن را لبهٔ راست صفحه می‌بینید." else "دکمهٔ کناری خاموش شد.")
     }
 
     private fun configureNavigation() {
@@ -283,6 +341,8 @@ class MainActivity : Activity() {
     }
 
     private fun updateAccessibilityStatus() {
+        accessibilitySettingsState.text = if (VoiceAccessibilityService.active != null)
+            "● سرویس دسترس‌پذیری آری‌ویس فعال است" else "○ سرویس دسترس‌پذیری آری‌ویس خاموش است"
         accessibilityState.text = if (VoiceAccessibilityService.active != null)
             "● کنترل داخل برنامه‌ها فعال است؛ از کاشی آری‌ویس در تنظیمات سریع استفاده کنید."
         else "○ کنترل داخل برنامه‌ها خاموش است؛ بازکردن اپ و جستجو بدون آن کار می‌کنند."
@@ -315,16 +375,23 @@ class MainActivity : Activity() {
         }
         val button = if (isChat) aiDownload else voiceDownload
         button.text = "لغو دانلود"
-        if (isChat) aiStatus.text = "در حال دریافت مدل… صفحه را باز نگه دارید."
-        else setStatus("در حال دریافت مدل گفتار… صفحه را باز نگه دارید.")
+        val bar = if (isChat) aiProgress else voiceProgress
+        bar.progress = 0
+        bar.isIndeterminate = true
+        bar.visibility = View.VISIBLE
+        if (isChat) aiStatus.text = "در حال اتصال برای دریافت مدل… برنامه را باز نگه دارید."
+        else showVoiceDownloadStatus("در حال اتصال برای دریافت مدل گفتار… برنامه را باز نگه دارید.")
         val url = if (isChat) ModelCatalog.CHAT else if (language == SpeechLanguage.PERSIAN) ModelCatalog.PERSIAN_STT else ModelCatalog.ENGLISH_STT
         // The chat model downloads straight into filesDir so installing it is a rename, not a second 491 MB copy.
         val temp = if (isChat) ChatModel.downloadTarget(this) else File(cacheDir, "speech-download.zip")
         val context = applicationContext
         val progress: (Int) -> Unit = { percent ->
             handler.post { if (!isDestroyed) {
+                bar.isIndeterminate = false
+                bar.progress = percent
                 if (isChat) aiStatus.text = "در حال دریافت مدل هوش مصنوعی: $percent٪"
-                else setStatus("در حال دریافت مدل گفتار: $percent٪")
+                else showVoiceDownloadStatus(if (percent >= 100) "دریافت کامل شد؛ در حال بررسی و نصب…"
+                    else "در حال دریافت مدل گفتار: $percent٪")
             } }
         }
         Thread {
@@ -350,6 +417,7 @@ class MainActivity : Activity() {
                 if (isDestroyed) return@post
                 downloadBusy = false
                 languageSpinner.isEnabled = true
+                bar.visibility = View.GONE
                 button.text = if (isChat) "دریافت مدل هوش مصنوعی (~۴۹۱ مگابایت)"
                     else "دریافت مدل گفتار زبان انتخابی (یک‌بار)"
                 if (isChat) {
@@ -357,7 +425,7 @@ class MainActivity : Activity() {
                     if (failure != null) aiStatus.text = "دریافت مدل ناموفق بود: $failure"
                 } else {
                     updateEngine()
-                    setStatus(if (failure == null) "مدل گفتار آماده است؛ اکنون دکمهٔ شنیدن را بزنید."
+                    showVoiceDownloadStatus(if (failure == null) "✓ مدل گفتار نصب شد؛ اکنون دکمهٔ شنیدن را بزنید."
                               else "دریافت مدل ناموفق بود: $failure")
                     if (failure == null && !ChatModel.installed(this) &&
                         !getPreferences(MODE_PRIVATE).getBoolean("ai-offered", false)) {
@@ -727,7 +795,7 @@ class MainActivity : Activity() {
                     markWorkflow(WorkflowHistory.Stage.STOPPED, "سرویس دسترس‌پذیری فعال نیست", true, generation)
                     AlertDialog.Builder(this).setTitle("کنترل برنامه‌های دیگر فعال نیست")
                         .setMessage("در تنظیمات دسترس‌پذیری، سرویس آری‌ویس را خودتان فعال کنید. سپس از کاشی آری‌ویس در تنظیمات سریع گوشی فرمان دهید تا به برنامهٔ قبلی برگردیم.")
-                        .setPositiveButton("بازکردن تنظیمات") { _, _ -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                        .setPositiveButton("بازکردن تنظیمات") { _, _ -> showAccessibilityGuide() }
                         .setNegativeButton("بعداً", null).show()
                     return
                 }
@@ -840,7 +908,7 @@ class MainActivity : Activity() {
             markWorkflow(WorkflowHistory.Stage.STOPPED, "دسترس‌پذیری فعال نیست؛ اپ باز نشد", true)
             AlertDialog.Builder(this).setTitle("مجوز لازم است")
                 .setMessage("کنترل صفحه فقط پس از فعال‌سازی دستی سرویس آری‌ویس در تنظیمات دسترس‌پذیری ممکن است.")
-                .setPositiveButton("تنظیمات") { _, _ -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                .setPositiveButton("تنظیمات") { _, _ -> showAccessibilityGuide() }
                 .setNegativeButton("بعداً", null).show()
             return
         }
@@ -1152,6 +1220,13 @@ class MainActivity : Activity() {
         if (offlineVoiceReady) tts?.speak(spoken, TextToSpeech.QUEUE_FLUSH, null, "response")
     }
     private fun setStatus(message: String) { status.text = message }
+
+    /** Download progress must be visible where the button is (settings), not only on the home page. */
+    private fun showVoiceDownloadStatus(message: String) {
+        setStatus(message)
+        voiceDownloadStatus.text = message
+        voiceDownloadStatus.visibility = View.VISIBLE
+    }
 
     @Deprecated("System document picker result")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {

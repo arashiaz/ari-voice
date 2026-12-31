@@ -113,13 +113,18 @@ object CommandParser {
         Regex("^(.+?) (?:را|رو) جستجو کن$").matchEntire(s)?.let {
             return value(it.groupValues[1]) { query -> VoiceCommand.Search(query) }
         }
-        for (prefix in listOf("باز کن ", "برنامه ", "اپلیکیشن ", "اجرای ", "اجرا کن ", "open the ", "launch ", "open ")) {
+        // "برو اینستاگرام" / "برو تو تلگرام" / "وارد بله شو": navigation words were handled above.
+        Regex("^(?:وارد|برو داخل|برو تو|برو به|برو|بیا تو|go to) (.+?)(?: شو)?$").matchEntire(s)?.let {
+            val name = it.groupValues[1].removeSuffix(" app").trim()
+            if (name.split(' ').size <= 4) return value(name) { app -> VoiceCommand.OpenApp(app) }
+        }
+        for (prefix in listOf("باز کن ", "بازکن ", "برنامه ", "اپلیکیشن ", "اجرای ", "اجرا کن ", "open the ", "launch ", "open ", "start ")) {
             if (s.startsWith(prefix)) {
                 val name = s.removePrefix(prefix).removeSuffix(" app").removeSuffix(" application")
                 return value(name) { VoiceCommand.OpenApp(it) }
             }
         }
-        Regex("^(.+?) (?:را|رو) باز کن$").matchEntire(s)?.let {
+        Regex("^(.+?) (?:را |رو )?(?:باز کن|بازش کن|بیار|اجرا کن)$").matchEntire(s)?.let {
             return value(it.groupValues[1]) { name -> VoiceCommand.OpenApp(name) }
         }
         for (prefix in listOf("روی ", "کلیک روی ", "گزینه ", "tap on ", "click on ", "tap ", "click ", "press ")) {

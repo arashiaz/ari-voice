@@ -57,4 +57,13 @@ class DeviceCommandParserTest {
         assertEquals(VoiceCommand.Search("هوا"), p("هوا را جستجو کن"))
         assertEquals(VoiceCommand.Scroll(true), p("اسکرول پایین"))
     }
+
+    @Test fun goToAppOpensIt() {
+        assertEquals(VoiceCommand.OpenApp("اینستاگرام"), p("برو اینستاگرام"))
+        assertEquals(VoiceCommand.OpenApp("تلگرام"), p("برو تو تلگرام"))
+        assertEquals(VoiceCommand.OpenApp("بله"), p("وارد بله شو"))
+        assertEquals(VoiceCommand.OpenApp("تلگرام"), p("تلگرام باز کن"))
+        assertEquals(VoiceCommand.Back, p("برو عقب"))
+        assertEquals(VoiceCommand.Scroll(false), p("برو بالا"))
+    }
 }

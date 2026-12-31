@@ -24,6 +24,7 @@ class VoiceAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         active = this
         updateEdgeButton()
+        VoiceWidgetProvider.refresh(this)
     }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
     override fun onInterrupt() = Unit

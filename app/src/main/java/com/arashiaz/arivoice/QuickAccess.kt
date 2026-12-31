@@ -17,6 +17,13 @@ object QuickAccess {
         VoiceWidgetProvider.refresh(context)
     }
 
+    /** "On" is only claimed when the button is really on screen, i.e. the accessibility service runs. */
+    fun edgeLabel(context: Context): Int = when {
+        !edgeEnabled(context) -> R.string.edge_off
+        VoiceAccessibilityService.active == null -> R.string.edge_waiting
+        else -> R.string.edge_on
+    }
+
     fun listenIntent(context: Context): Intent = Intent(context, MainActivity::class.java).apply {
         flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
         putExtra(MainActivity.EXTRA_AUTO_LISTEN, true)
