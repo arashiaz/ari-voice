@@ -206,6 +206,7 @@ class MainActivity : Activity() {
         super.onResume()
         if (::accessibilityState.isInitialized) updateAccessibilityStatus()
         if (::status.isInitialized) renderWorkflow()
+        EdgeOverlayService.sync(this)
         findViewById<Button>(R.id.edgeToggle)?.setText(QuickAccess.edgeLabel(this))
         VoiceWidgetProvider.refresh(this)
     }
@@ -214,45 +215,41 @@ class MainActivity : Activity() {
      * Phones hide third-party accessibility services in different places, so explain the exact
      * steps first, then open the list with our service highlighted where the system supports it.
      */
+    /**
+     * Android gives no runtime prompt for accessibility, and no public intent that opens one service's
+     * page. So: try the (hidden on most builds) details page for our service; otherwise open the list
+     * with our entry highlighted, and show one short hint over it instead of a wall of text.
+     */
     private fun showAccessibilityGuide() {
         if (VoiceAccessibilityService.active != null) {
-            setStatus("سرویس دسترس‌پذیری آری‌ویس فعال است.")
-            AlertDialog.Builder(this).setTitle("دسترس‌پذیری فعال است")
-                .setMessage("سرویس «${getString(R.string.accessibility_name)}» روشن است. برای خاموش‌کردن آن، در تنظیمات همان کلید را خاموش کنید.")
-                .setPositiveButton("بازکردن تنظیمات") { _, _ -> openAccessibilitySettings() }
-                .setNegativeButton("باشه", null).show()
+            setStatus("دسترس‌پذیری آری‌ویس فعال است.")
+            openAccessibilitySettings(hint = false)
             return
         }
-        val serviceName = getString(R.string.accessibility_name)
-        AlertDialog.Builder(this).setTitle("فعال‌کردن دسترس‌پذیری آری‌ویس")
-            .setMessage(
-                "در صفحه‌ای که باز می‌شود:\n\n" +
-                "۱. به پایین صفحه بروید تا بخش «برنامه‌های دانلودشده» یا «سرویس‌های نصب‌شده» را ببینید. " +
-                "(در بعضی گوشی‌ها اول باید زبانهٔ «عمومی» یا گزینهٔ «برنامه‌های نصب‌شده» را بزنید.)\n\n" +
-                "۲. روی «$serviceName» بزنید.\n\n" +
-                "۳. کلید بالای صفحه را روشن کنید و «اجازه» بدهید، سپس با دکمهٔ برگشت به آری‌ویس برگردید.\n\n" +
-                "اگر کلید خاکستری بود یا پیام «تنظیم محدودشده» آمد: دکمهٔ «اطلاعات برنامه» را بزنید، " +
-                "منوی سه‌نقطه (⋮) بالای صفحه ← «اجازه دادن به تنظیمات محدودشده»، و دوباره امتحان کنید. " +
-                "این محدودیت اندروید برای برنامه‌هایی است که خارج از فروشگاه نصب شده‌اند."
-            )
-            .setPositiveButton("بازکردن تنظیمات") { _, _ -> openAccessibilitySettings() }
-            .setNeutralButton("اطلاعات برنامه") { _, _ ->
-                try {
-                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
-                } catch (_: Exception) { setStatus("صفحهٔ اطلاعات برنامه باز نشد.") }
-            }
-            .setNegativeButton("بعداً", null).show()
+        openAccessibilitySettings(hint = true)
     }
 
-    private fun openAccessibilitySettings() {
-        val component = ComponentName(this, VoiceAccessibilityService::class.java).flattenToString()
-        val highlight = Bundle().apply { putString(":settings:fragment_args_key", component) }
-        val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-            // Understood by AOSP-based Settings to scroll to and highlight our entry; ignored elsewhere.
-            putExtra(":settings:fragment_args_key", component)
-            putExtra(":settings:show_fragment_args", highlight)
+    private fun openAccessibilitySettings(hint: Boolean) {
+        val component = ComponentName(this, VoiceAccessibilityService::class.java)
+        val details = Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS")
+            .putExtra(Intent.EXTRA_COMPONENT_NAME, component)
+        val flat = component.flattenToString()
+        val list = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+            putExtra(":settings:fragment_args_key", flat)
+            putExtra(":settings:show_fragment_args", Bundle().apply { putString(":settings:fragment_args_key", flat) })
         }
-        try { startActivity(intent) } catch (_: Exception) { setStatus("تنظیمات دسترس‌پذیری باز نشد.") }
+        val openedDetails = try {
+            details.resolveActivity(packageManager) != null && run { startActivity(details); true }
+        } catch (_: Exception) { false }
+        if (!openedDetails) {
+            try { startActivity(list) } catch (_: Exception) { setStatus("تنظیمات دسترس‌پذیری باز نشد."); return }
+        }
+        if (hint) {
+            val text = if (openedDetails) "کلید «آری‌ویس» را روشن کنید"
+                else "در «برنامه‌های نصب‌شده»، «آری‌ویس» را بزنید و روشن کنید"
+            Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+            handler.postDelayed({ Toast.makeText(applicationContext, text, Toast.LENGTH_LONG).show() }, 3600)
+        }
     }
 
     private fun confirmCancelDownload() {
@@ -276,13 +273,14 @@ class MainActivity : Activity() {
         val enable = !QuickAccess.edgeEnabled(this)
         QuickAccess.setEdgeEnabled(this, enable)
         findViewById<Button>(R.id.edgeToggle).setText(QuickAccess.edgeLabel(this))
-        if (enable && VoiceAccessibilityService.active == null) {
-            AlertDialog.Builder(this).setTitle("یک قدم دیگر مانده")
-                .setMessage("دکمهٔ شناور لبهٔ صفحه از طریق سرویس دسترس‌پذیری آری‌ویس نمایش داده می‌شود. تا آن سرویس روشن نشود، دکمه‌ای نمی‌بینید. همین حالا راهنمای فعال‌سازی را باز کنم؟")
-                .setPositiveButton("راهنمای فعال‌سازی") { _, _ -> showAccessibilityGuide() }
-                .setNegativeButton("بعداً", null).show()
+        if (enable && VoiceAccessibilityService.active == null && !EdgeOverlayService.canDraw(this)) {
+            // Opens AriVoice's own switch directly; nothing to search for.
+            Toast.makeText(this, "کلید «آری‌ویس» را روشن کنید و برگردید", Toast.LENGTH_LONG).show()
+            try { startActivity(EdgeOverlayService.permissionIntent(this)) }
+            catch (_: Exception) { setStatus("صفحهٔ اجازه باز نشد.") }
         } else setStatus(if (enable) "دکمهٔ کناری روشن شد؛ آن را لبهٔ راست صفحه می‌بینید." else "دکمهٔ کناری خاموش شد.")
     }
+
 
     private fun configureNavigation() {
         val sections = listOf(R.id.homePanel, R.id.activityPanel, R.id.appsPanel, R.id.settingsPanel)
@@ -441,7 +439,7 @@ class MainActivity : Activity() {
     }
 
     private fun askAi(question: String) {
-        if (question.isBlank()) { aiStatus.text = "ابتدا سؤال خود را در کادر بالا بنویسید یا بگویید."; return }
+        if (question.isBlank()) { aiStatus.text = "ابتدا سؤال خود را با دکمهٔ شنیدن بگویید، سپس این دکمه را بزنید."; return }
         if (!ChatModel.installed(this)) {
             aiStatus.text = "مدل هوش مصنوعی نصب نیست. در تنظیمات آن را دریافت یا وارد کنید."
             setStatus("مدل پرسش و پاسخ نصب نیست؛ از بخش تنظیمات آن را به‌صورت اختیاری دریافت کنید.")

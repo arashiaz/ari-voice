@@ -24,6 +24,7 @@ class VoiceAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         active = this
         updateEdgeButton()
+        EdgeOverlayService.sync(this)
         VoiceWidgetProvider.refresh(this)
     }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
@@ -31,6 +32,7 @@ class VoiceAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         hideEdgeButton()
         if (active === this) active = null
+        EdgeOverlayService.sync(this)
         super.onDestroy()
     }
 

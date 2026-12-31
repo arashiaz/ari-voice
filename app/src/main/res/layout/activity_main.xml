@@ -39,19 +39,20 @@
                         android:textAllCaps="false" />
                     <TextView android:id="@+id/status" android:layout_width="match_parent"
                         android:layout_height="wrap_content" android:layout_marginTop="18dp"
-                        android:text="آماده‌ام. یک فرمان بگویید یا بنویسید."
+                        android:text="آماده‌ام. دکمه را بزنید و فرمان را بگویید."
                         android:textColor="@color/text_primary" android:textSize="16sp" />
                     <EditText android:id="@+id/command" android:layout_width="match_parent"
                         android:layout_height="wrap_content" android:layout_marginTop="16dp"
                         android:hint="مثلاً: برو اینستاگرام جستجو کن اردلان"
                         android:contentDescription="متن فرمان یا سؤال" android:inputType="text"
-                        android:singleLine="true" android:textSize="16sp" />
+                        android:singleLine="true" android:textSize="16sp" android:visibility="gone" />
                     <Button android:id="@+id/run" android:layout_width="match_parent"
                         android:layout_height="52dp" android:layout_marginTop="8dp"
-                        android:text="اجرای فرمان نوشته‌شده" android:textAllCaps="false" />
+                        android:text="اجرای فرمان نوشته‌شده" android:textAllCaps="false"
+                        android:visibility="gone" />
                     <Button android:id="@+id/askAi" android:layout_width="match_parent"
                         android:layout_height="52dp" android:layout_marginTop="6dp"
-                        android:text="پرسیدن سؤال آفلاین (مدل اختیاری)" android:textAllCaps="false" />
+                        android:text="پرسیدن جملهٔ آخر از هوش مصنوعی" android:textAllCaps="false" />
                     <TextView android:id="@+id/aiResponse" android:layout_width="match_parent"
                         android:layout_height="wrap_content" android:layout_marginTop="12dp"
                         android:textIsSelectable="true" android:textColor="@color/text_primary"

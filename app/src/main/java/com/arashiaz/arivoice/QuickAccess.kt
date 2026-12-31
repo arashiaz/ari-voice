@@ -14,13 +14,14 @@ object QuickAccess {
     fun setEdgeEnabled(context: Context, enabled: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_EDGE, enabled).apply()
         VoiceAccessibilityService.active?.updateEdgeButton()
+        EdgeOverlayService.sync(context)
         VoiceWidgetProvider.refresh(context)
     }
 
-    /** "On" is only claimed when the button is really on screen, i.e. the accessibility service runs. */
+    /** "On" is only claimed when something can really draw the button. */
     fun edgeLabel(context: Context): Int = when {
         !edgeEnabled(context) -> R.string.edge_off
-        VoiceAccessibilityService.active == null -> R.string.edge_waiting
+        VoiceAccessibilityService.active == null && !EdgeOverlayService.canDraw(context) -> R.string.edge_waiting
         else -> R.string.edge_on
     }
 
