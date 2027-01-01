@@ -8,4 +8,13 @@
         <item name="android:windowLightNavigationBar">false</item>
         <item name="android:windowBackground">@color/page_bg</item>
     </style>
+    <!-- Assistant sheet over the current app: edge button, tile and widget don't leave what you were doing. -->
+    <style name="QuickTheme" parent="AppTheme">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowAnimationStyle">@android:style/Animation.InputMethod</item>
+    </style>
 </resources>

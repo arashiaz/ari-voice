@@ -31,6 +31,9 @@ import android.view.View
 import android.widget.EditText
 import android.widget.ProgressBar
 import android.widget.ScrollView
+import android.widget.LinearLayout
+import android.view.ViewGroup
+import android.graphics.Color
 import android.widget.Toast
 import java.io.File
 import java.net.URI
@@ -41,7 +44,11 @@ import org.vosk.Recognizer
 import org.vosk.android.RecognitionListener as VoskListener
 import org.vosk.android.SpeechService
 
-class MainActivity : Activity() {
+open class MainActivity : Activity() {
+    /** True for QuickVoiceActivity: a sheet over the current app that closes when the command is done. */
+    protected open val quickMode: Boolean get() = false
+    private var resumedNow = false
+
     companion object {
         const val EXTRA_AUTO_LISTEN = "auto_listen"
         private const val REQUEST_AUDIO = 10
@@ -92,7 +99,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
-        applySystemBarInsets()
+        if (!quickMode) applySystemBarInsets()
         status = findViewById(R.id.status)
         engineStatus = findViewById(R.id.engineStatus)
         accessibilityState = findViewById(R.id.accessibilityState)
@@ -192,7 +199,50 @@ class MainActivity : Activity() {
                 .setNegativeButton("بعداً", null).show()
         }
         autoListen = intent.getBooleanExtra(EXTRA_AUTO_LISTEN, false)
+        if (quickMode) setupQuickSheet()
         if (autoListen && savedInstanceState == null) handler.post { requestMicrophoneAndListen() }
+    }
+
+    /** Reuses the real status line and mic button in a bottom sheet; everything else is hidden. */
+    private fun setupQuickSheet() {
+        val root = findViewById<LinearLayout>(R.id.root)
+        for (index in 0 until root.childCount) root.getChildAt(index).visibility = View.GONE
+        root.setBackgroundColor(Color.TRANSPARENT)
+        val density = resources.displayMetrics.density
+        val spacer = View(this).apply { setOnClickListener { finish() } }
+        root.addView(spacer, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = (20 * density).toInt()
+            setPadding(pad, pad, pad, pad + (16 * density).toInt())
+            background = getDrawable(R.drawable.card)
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+        }
+        (status.parent as? ViewGroup)?.removeView(status)
+        (listenButton.parent as? ViewGroup)?.removeView(listenButton)
+        sheet.addView(status, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        val buttonParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (64 * density).toInt())
+        buttonParams.topMargin = (14 * density).toInt()
+        sheet.addView(listenButton, buttonParams)
+        root.addView(sheet, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        setStatus("بگویید…")
+    }
+
+    /**
+     * In quick mode, close once the command is done so the user is back in their app. Waits while a
+     * dialog (contact chooser, confirmation) has focus; never closes the full app.
+     */
+    private fun scheduleQuickClose(delayMs: Long, tries: Int = 0) {
+        if (!quickMode) return
+        handler.postDelayed({
+            if (isFinishing || isDestroyed || listening) return@postDelayed
+            val busy = workflowHistory.current?.finished == false
+            when {
+                !resumedNow && !busy -> finish()
+                resumedNow && hasWindowFocus() && !busy -> finish()
+                tries < 20 -> scheduleQuickClose(1500L, tries + 1)
+            }
+        }, delayMs)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -202,8 +252,14 @@ class MainActivity : Activity() {
         if (autoListen) handler.post { requestMicrophoneAndListen() }
     }
 
+    override fun onPause() {
+        resumedNow = false
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
+        resumedNow = true
         if (::accessibilityState.isInitialized) updateAccessibilityStatus()
         if (::status.isInitialized) renderWorkflow()
         EdgeOverlayService.sync(this)
@@ -325,6 +381,7 @@ class MainActivity : Activity() {
         if (workflowHistory.advance(generation, stage, description, done)) {
             if (stage == WorkflowHistory.Stage.STOPPED || stage == WorkflowHistory.Stage.CANCELLED) recentApp = null
             renderWorkflow()
+            if (done) scheduleQuickClose(if (stage == WorkflowHistory.Stage.STOPPED) 3500L else 1800L)
         }
     }
 
@@ -691,7 +748,7 @@ class MainActivity : Activity() {
                 return
             }
             if (ChatModel.installed(this)) askAi(input)
-            else setStatus("فرمان را نشناختم. برای سؤال آزاد ابتدا مدل هوش مصنوعی را دریافت کنید.")
+            else { setStatus("فرمان را نشناختم. برای سؤال آزاد ابتدا مدل هوش مصنوعی را دریافت کنید."); scheduleQuickClose(3500L) }
             return
         }
         val generation = workflowGeneration
@@ -834,7 +891,7 @@ class MainActivity : Activity() {
             return
         }
         val candidates = try { ContactResolver.find(this, target) } catch (_: Exception) { emptyList() }
-        val exact = ContactResolver.unambiguous(candidates)
+        val exact = ContactResolver.confident(candidates)
         when {
             exact != null -> completeContactCommand(command, exact.name, exact.number, generation, fromExactContact = true)
             candidates.isEmpty() -> {

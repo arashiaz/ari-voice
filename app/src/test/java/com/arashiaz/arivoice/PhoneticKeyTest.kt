@@ -33,4 +33,12 @@ class PhoneticKeyTest {
         assertEquals("09121234567", ContactResolver.asPhoneNumber("۰۹۱۲ ۱۲۳ ۴۵۶۷"))
         assertNull(ContactResolver.asPhoneNumber("مامان"))
     }
+
+    @Test fun confidentContactSkipsPointlessQuestions() {
+        val c = { n: String, s: Int -> ContactResolver.Candidate(n, "0912", s) }
+        assertEquals("Voice Mail", ContactResolver.confident(listOf(c("Voice Mail", 80)))?.name)
+        assertEquals("khodam", ContactResolver.confident(listOf(c("khodam", 80), c("Khosro", 0 + 60)))?.name)
+        assertNull(ContactResolver.confident(listOf(c("Ali Rezaei", 85), c("Ali Karimi", 85))))
+        assertNull(ContactResolver.confident(listOf(c("Sara", 60))))
+    }
 }

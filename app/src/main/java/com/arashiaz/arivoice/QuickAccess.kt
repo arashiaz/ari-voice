@@ -25,7 +25,7 @@ object QuickAccess {
         else -> R.string.edge_on
     }
 
-    fun listenIntent(context: Context): Intent = Intent(context, MainActivity::class.java).apply {
+    fun listenIntent(context: Context): Intent = Intent(context, QuickVoiceActivity::class.java).apply {
         flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
         putExtra(MainActivity.EXTRA_AUTO_LISTEN, true)
     }

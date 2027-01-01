@@ -43,6 +43,21 @@ object ContactResolver {
         return best.values.sortedWith(compareByDescending<Candidate> { it.score }.thenBy { it.name })
     }
 
+    /**
+     * The match to act on without asking: a single candidate that sounds right, or a top match that is
+     * clearly better than the rest. Asking "which one?" with one option only annoys; a real tie still asks.
+     */
+    fun confident(candidates: List<Candidate>): Candidate? {
+        unambiguous(candidates)?.let { return it }
+        val top = candidates.firstOrNull() ?: return null
+        val second = candidates.getOrNull(1)
+        return when {
+            second == null && top.score >= 70 -> top
+            top.score >= 80 && second != null && top.score - second.score >= 15 -> top
+            else -> null
+        }
+    }
+
     /** Only one exact match is safe to act on; everything else goes to a chooser. */
     fun unambiguous(candidates: List<Candidate>): Candidate? {
         val top = candidates.firstOrNull() ?: return null

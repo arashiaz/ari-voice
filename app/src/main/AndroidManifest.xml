@@ -49,6 +49,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name=".QuickVoiceActivity" android:exported="false"
+            android:theme="@style/QuickTheme"
+            android:taskAffinity="com.arashiaz.arivoice.quick"
+            android:excludeFromRecents="true" android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density" />
         <service
             android:name=".VoiceAccessibilityService"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
