@@ -54,5 +54,15 @@ internal fun workflowTitle(command: VoiceCommand): String = when (command) {
     is VoiceCommand.Type -> "نوشتن در برنامه"
     is VoiceCommand.Tap -> "لمس کنترل"
     is VoiceCommand.Scroll -> "پیمایش صفحه"
-    VoiceCommand.Back, VoiceCommand.Home, VoiceCommand.Notifications -> "کنترل گوشی"
+    VoiceCommand.Back, VoiceCommand.Home, VoiceCommand.Notifications,
+    VoiceCommand.Screenshot, VoiceCommand.LockScreen, VoiceCommand.Recents -> "کنترل گوشی"
+    is VoiceCommand.Call -> "تماس تلفنی"
+    is VoiceCommand.Sms -> "پیامک"
+    is VoiceCommand.SetAlarm -> "تنظیم هشدار"
+    is VoiceCommand.SetTimer -> "تایمر"
+    is VoiceCommand.Flashlight -> "چراغ‌قوه"
+    is VoiceCommand.Volume -> "صدای گوشی"
+    is VoiceCommand.SettingsPanel -> "تنظیمات سریع"
+    VoiceCommand.TellTime, VoiceCommand.TellDate, VoiceCommand.Battery -> "اطلاعات گوشی"
+    VoiceCommand.TakePhoto -> "دوربین"
 }

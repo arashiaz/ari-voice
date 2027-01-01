@@ -3,7 +3,11 @@ name: Android APK
 on:
   push:
     branches:
-      - arena/31de8a79-ari-voice
+      - main
+      - 'feature/**'
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:

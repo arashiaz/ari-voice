@@ -18,6 +18,7 @@ import android.os.Environment
 import android.provider.Settings
 import android.media.AudioManager
 import android.view.KeyEvent
+import android.view.WindowInsets
 import android.text.InputType
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -28,7 +29,11 @@ import android.widget.Button
 import android.widget.Spinner
 import android.view.View
 import android.widget.EditText
+import android.widget.ProgressBar
 import android.widget.ScrollView
+import android.widget.LinearLayout
+import android.view.ViewGroup
+import android.graphics.Color
 import android.widget.Toast
 import java.io.File
 import java.net.URI
@@ -39,12 +44,17 @@ import org.vosk.Recognizer
 import org.vosk.android.RecognitionListener as VoskListener
 import org.vosk.android.SpeechService
 
-class MainActivity : Activity() {
+open class MainActivity : Activity() {
+    /** True for QuickVoiceActivity: a sheet over the current app that closes when the command is done. */
+    protected open val quickMode: Boolean get() = false
+    private var resumedNow = false
+
     companion object {
         const val EXTRA_AUTO_LISTEN = "auto_listen"
         private const val REQUEST_AUDIO = 10
         private const val REQUEST_MODEL = 11
         private const val REQUEST_AI = 12
+        private const val REQUEST_CONTACTS = 13
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -64,6 +74,10 @@ class MainActivity : Activity() {
     private lateinit var askButton: Button
     private lateinit var voiceDownload: Button
     private lateinit var aiDownload: Button
+    private lateinit var voiceProgress: ProgressBar
+    private lateinit var voiceDownloadStatus: TextView
+    private lateinit var aiProgress: ProgressBar
+    private lateinit var accessibilitySettingsState: TextView
     @Volatile private var downloadCancelled = false
     private var downloadBusy = false
     private var aiBusy = false
@@ -79,10 +93,13 @@ class MainActivity : Activity() {
     private var autoListen = false
     private var tts: TextToSpeech? = null
     private var offlineVoiceReady = false
+    /** A call/SMS waiting for the contacts permission dialog; dropped if a new command starts. */
+    private var pendingContactCommand: Pair<VoiceCommand, Int>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        if (!quickMode) applySystemBarInsets()
         status = findViewById(R.id.status)
         engineStatus = findViewById(R.id.engineStatus)
         accessibilityState = findViewById(R.id.accessibilityState)
@@ -95,6 +112,10 @@ class MainActivity : Activity() {
         askButton = findViewById(R.id.askAi)
         voiceDownload = findViewById(R.id.downloadVoice)
         aiDownload = findViewById(R.id.downloadAi)
+        voiceProgress = findViewById(R.id.voiceProgress)
+        voiceDownloadStatus = findViewById(R.id.voiceDownloadStatus)
+        aiProgress = findViewById(R.id.aiProgress)
+        accessibilitySettingsState = findViewById(R.id.accessibilitySettingsState)
         configureNavigation()
         findViewById<Button>(R.id.cancelWorkflow).setOnClickListener { cancelActiveWorkflow() }
         findViewById<Button>(R.id.activityCancel).setOnClickListener { cancelActiveWorkflow() }
@@ -114,7 +135,7 @@ class MainActivity : Activity() {
             }, REQUEST_AI)
         }
         voiceDownload.setOnClickListener {
-            if (downloadBusy) { downloadCancelled = true; return@setOnClickListener }
+            if (downloadBusy) { confirmCancelDownload(); return@setOnClickListener }
             val language = selectedLanguage
             val size = if (language == SpeechLanguage.PERSIAN) "۵۳" else "۴۰"
             AlertDialog.Builder(this).setTitle("دریافت مدل گفتار")
@@ -123,7 +144,7 @@ class MainActivity : Activity() {
                 .setNegativeButton("انصراف", null).show()
         }
         aiDownload.setOnClickListener {
-            if (downloadBusy) { downloadCancelled = true; return@setOnClickListener }
+            if (downloadBusy) { confirmCancelDownload(); return@setOnClickListener }
             AlertDialog.Builder(this).setTitle("دریافت هوش مصنوعی آفلاین")
                 .setMessage("مدل رسمی Qwen حدود ۴۹۱ مگابایت است. دانلود ممکن است از اینترنت همراه شما حجم مصرف کند. فقط فایل مدل دریافت می‌شود؛ سؤال‌های شما ارسال نمی‌شوند. ادامه؟")
                 .setPositiveButton("دریافت") { _, _ -> downloadModel(true, selectedLanguage) }
@@ -160,10 +181,8 @@ class MainActivity : Activity() {
             }
             startActivityForResult(intent, REQUEST_MODEL)
         }
-        findViewById<Button>(R.id.accessibility).setOnClickListener {
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            setStatus("در تنظیمات، سرویس «کنترل اختیاری برنامه‌ها با آری‌ویس» را فعال کنید.")
-        }
+        findViewById<Button>(R.id.accessibility).setOnClickListener { showAccessibilityGuide() }
+        findViewById<Button>(R.id.edgeToggle).setOnClickListener { toggleEdgeButton() }
         findViewById<Button>(R.id.customize).setOnClickListener { choosePersonalizedName() }
         findViewById<Button>(R.id.removeNickname).setOnClickListener { removePersonalizedName() }
         tts = TextToSpeech(this) { result ->
@@ -180,7 +199,50 @@ class MainActivity : Activity() {
                 .setNegativeButton("بعداً", null).show()
         }
         autoListen = intent.getBooleanExtra(EXTRA_AUTO_LISTEN, false)
+        if (quickMode) setupQuickSheet()
         if (autoListen && savedInstanceState == null) handler.post { requestMicrophoneAndListen() }
+    }
+
+    /** Reuses the real status line and mic button in a bottom sheet; everything else is hidden. */
+    private fun setupQuickSheet() {
+        val root = findViewById<LinearLayout>(R.id.root)
+        for (index in 0 until root.childCount) root.getChildAt(index).visibility = View.GONE
+        root.setBackgroundColor(Color.TRANSPARENT)
+        val density = resources.displayMetrics.density
+        val spacer = View(this).apply { setOnClickListener { finish() } }
+        root.addView(spacer, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = (20 * density).toInt()
+            setPadding(pad, pad, pad, pad + (16 * density).toInt())
+            background = getDrawable(R.drawable.card)
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+        }
+        (status.parent as? ViewGroup)?.removeView(status)
+        (listenButton.parent as? ViewGroup)?.removeView(listenButton)
+        sheet.addView(status, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        val buttonParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (64 * density).toInt())
+        buttonParams.topMargin = (14 * density).toInt()
+        sheet.addView(listenButton, buttonParams)
+        root.addView(sheet, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        setStatus("بگویید…")
+    }
+
+    /**
+     * In quick mode, close once the command is done so the user is back in their app. Waits while a
+     * dialog (contact chooser, confirmation) has focus; never closes the full app.
+     */
+    private fun scheduleQuickClose(delayMs: Long, tries: Int = 0) {
+        if (!quickMode) return
+        handler.postDelayed({
+            if (isFinishing || isDestroyed || listening) return@postDelayed
+            val busy = workflowHistory.current?.finished == false
+            when {
+                !resumedNow && !busy -> finish()
+                resumedNow && hasWindowFocus() && !busy -> finish()
+                tries < 20 -> scheduleQuickClose(1500L, tries + 1)
+            }
+        }, delayMs)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -190,11 +252,91 @@ class MainActivity : Activity() {
         if (autoListen) handler.post { requestMicrophoneAndListen() }
     }
 
+    override fun onPause() {
+        resumedNow = false
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
+        resumedNow = true
         if (::accessibilityState.isInitialized) updateAccessibilityStatus()
         if (::status.isInitialized) renderWorkflow()
+        EdgeOverlayService.sync(this)
+        findViewById<Button>(R.id.edgeToggle)?.setText(QuickAccess.edgeLabel(this))
+        VoiceWidgetProvider.refresh(this)
     }
+
+    /**
+     * Phones hide third-party accessibility services in different places, so explain the exact
+     * steps first, then open the list with our service highlighted where the system supports it.
+     */
+    /**
+     * Android gives no runtime prompt for accessibility, and no public intent that opens one service's
+     * page. So: try the (hidden on most builds) details page for our service; otherwise open the list
+     * with our entry highlighted, and show one short hint over it instead of a wall of text.
+     */
+    private fun showAccessibilityGuide() {
+        if (VoiceAccessibilityService.active != null) {
+            setStatus("دسترس‌پذیری آری‌ویس فعال است.")
+            openAccessibilitySettings(hint = false)
+            return
+        }
+        openAccessibilitySettings(hint = true)
+    }
+
+    private fun openAccessibilitySettings(hint: Boolean) {
+        val component = ComponentName(this, VoiceAccessibilityService::class.java)
+        val details = Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS")
+            .putExtra(Intent.EXTRA_COMPONENT_NAME, component)
+        val flat = component.flattenToString()
+        val list = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+            putExtra(":settings:fragment_args_key", flat)
+            putExtra(":settings:show_fragment_args", Bundle().apply { putString(":settings:fragment_args_key", flat) })
+        }
+        val openedDetails = try {
+            details.resolveActivity(packageManager) != null && run { startActivity(details); true }
+        } catch (_: Exception) { false }
+        if (!openedDetails) {
+            try { startActivity(list) } catch (_: Exception) { setStatus("تنظیمات دسترس‌پذیری باز نشد."); return }
+        }
+        if (hint) {
+            val text = if (openedDetails) "کلید «آری‌ویس» را روشن کنید"
+                else "در «برنامه‌های نصب‌شده»، «آری‌ویس» را بزنید و روشن کنید"
+            Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+            handler.postDelayed({ Toast.makeText(applicationContext, text, Toast.LENGTH_LONG).show() }, 3600)
+        }
+    }
+
+    private fun confirmCancelDownload() {
+        AlertDialog.Builder(this).setTitle("لغو دانلود؟")
+            .setMessage("دانلود در حال انجام است و پیشرفت آن زیر همین دکمه نمایش داده می‌شود. مطمئنید می‌خواهید لغو شود؟")
+            .setPositiveButton("بله، لغو کن") { _, _ -> downloadCancelled = true }
+            .setNegativeButton("ادامهٔ دانلود", null).show()
+    }
+
+    /** targetSdk 35 draws edge-to-edge; keep content clear of the status and navigation bars. */
+    private fun applySystemBarInsets() {
+        if (Build.VERSION.SDK_INT < 35) return
+        findViewById<View>(R.id.root).setOnApplyWindowInsetsListener { view, insets ->
+            val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime())
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
+        }
+    }
+
+    private fun toggleEdgeButton() {
+        val enable = !QuickAccess.edgeEnabled(this)
+        QuickAccess.setEdgeEnabled(this, enable)
+        findViewById<Button>(R.id.edgeToggle).setText(QuickAccess.edgeLabel(this))
+        if (enable && VoiceAccessibilityService.active == null && !EdgeOverlayService.canDraw(this)) {
+            // Opens AriVoice's own switch directly; nothing to search for.
+            Toast.makeText(this, "کلید «آری‌ویس» را روشن کنید و برگردید", Toast.LENGTH_LONG).show()
+            try { startActivity(EdgeOverlayService.permissionIntent(this)) }
+            catch (_: Exception) { setStatus("صفحهٔ اجازه باز نشد.") }
+        } else setStatus(if (enable) "دکمهٔ کناری روشن شد؛ آن را لبهٔ راست صفحه می‌بینید." else "دکمهٔ کناری خاموش شد.")
+    }
+
 
     private fun configureNavigation() {
         val sections = listOf(R.id.homePanel, R.id.activityPanel, R.id.appsPanel, R.id.settingsPanel)
@@ -239,6 +381,7 @@ class MainActivity : Activity() {
         if (workflowHistory.advance(generation, stage, description, done)) {
             if (stage == WorkflowHistory.Stage.STOPPED || stage == WorkflowHistory.Stage.CANCELLED) recentApp = null
             renderWorkflow()
+            if (done) scheduleQuickClose(if (stage == WorkflowHistory.Stage.STOPPED) 3500L else 1800L)
         }
     }
 
@@ -253,6 +396,8 @@ class MainActivity : Activity() {
     }
 
     private fun updateAccessibilityStatus() {
+        accessibilitySettingsState.text = if (VoiceAccessibilityService.active != null)
+            "● سرویس دسترس‌پذیری آری‌ویس فعال است" else "○ سرویس دسترس‌پذیری آری‌ویس خاموش است"
         accessibilityState.text = if (VoiceAccessibilityService.active != null)
             "● کنترل داخل برنامه‌ها فعال است؛ از کاشی آری‌ویس در تنظیمات سریع استفاده کنید."
         else "○ کنترل داخل برنامه‌ها خاموش است؛ بازکردن اپ و جستجو بدون آن کار می‌کنند."
@@ -285,27 +430,39 @@ class MainActivity : Activity() {
         }
         val button = if (isChat) aiDownload else voiceDownload
         button.text = "لغو دانلود"
-        if (isChat) aiStatus.text = "در حال دریافت مدل… صفحه را باز نگه دارید."
-        else setStatus("در حال دریافت مدل گفتار… صفحه را باز نگه دارید.")
+        val bar = if (isChat) aiProgress else voiceProgress
+        bar.progress = 0
+        bar.isIndeterminate = true
+        bar.visibility = View.VISIBLE
+        if (isChat) aiStatus.text = "در حال اتصال برای دریافت مدل… برنامه را باز نگه دارید."
+        else showVoiceDownloadStatus("در حال اتصال برای دریافت مدل گفتار… برنامه را باز نگه دارید.")
         val url = if (isChat) ModelCatalog.CHAT else if (language == SpeechLanguage.PERSIAN) ModelCatalog.PERSIAN_STT else ModelCatalog.ENGLISH_STT
-        val temp = File(cacheDir, if (isChat) "ai-download.gguf" else "speech-download.zip")
+        // The chat model downloads straight into filesDir so installing it is a rename, not a second 491 MB copy.
+        val temp = if (isChat) ChatModel.downloadTarget(this) else File(cacheDir, "speech-download.zip")
         val context = applicationContext
         val progress: (Int) -> Unit = { percent ->
             handler.post { if (!isDestroyed) {
+                bar.isIndeterminate = false
+                bar.progress = percent
                 if (isChat) aiStatus.text = "در حال دریافت مدل هوش مصنوعی: $percent٪"
-                else setStatus("در حال دریافت مدل گفتار: $percent٪")
+                else showVoiceDownloadStatus(if (percent >= 100) "دریافت کامل شد؛ در حال بررسی و نصب…"
+                    else "در حال دریافت مدل گفتار: $percent٪")
             } }
         }
         Thread {
             var failure: String? = null
             try {
                 val limit = if (isChat) 800_000_000L else 200_000_000L
-                ModelDownload.download(url, temp, limit, { downloadCancelled }, progress,
-                    if (isChat) ModelCatalog.CHAT_SHA256 else null)
+                val sha256 = when {
+                    isChat -> ModelCatalog.CHAT_SHA256
+                    language == SpeechLanguage.PERSIAN -> ModelCatalog.PERSIAN_STT_SHA256
+                    else -> ModelCatalog.ENGLISH_STT_SHA256
+                }
+                ModelDownload.download(url, temp, limit, { downloadCancelled }, progress, sha256)
                 if (downloadCancelled) error("دانلود لغو شد")
                 if (isChat) {
                     chat?.unload()
-                    ChatModel.import(context, Uri.fromFile(temp))
+                    ChatModel.installStaged(context, temp)
                 } else {
                     ModelImporter.import(context, Uri.fromFile(temp), language)
                 }
@@ -315,6 +472,7 @@ class MainActivity : Activity() {
                 if (isDestroyed) return@post
                 downloadBusy = false
                 languageSpinner.isEnabled = true
+                bar.visibility = View.GONE
                 button.text = if (isChat) "دریافت مدل هوش مصنوعی (~۴۹۱ مگابایت)"
                     else "دریافت مدل گفتار زبان انتخابی (یک‌بار)"
                 if (isChat) {
@@ -322,7 +480,7 @@ class MainActivity : Activity() {
                     if (failure != null) aiStatus.text = "دریافت مدل ناموفق بود: $failure"
                 } else {
                     updateEngine()
-                    setStatus(if (failure == null) "مدل گفتار آماده است؛ اکنون دکمهٔ شنیدن را بزنید."
+                    showVoiceDownloadStatus(if (failure == null) "✓ مدل گفتار نصب شد؛ اکنون دکمهٔ شنیدن را بزنید."
                               else "دریافت مدل ناموفق بود: $failure")
                     if (failure == null && !ChatModel.installed(this) &&
                         !getPreferences(MODE_PRIVATE).getBoolean("ai-offered", false)) {
@@ -338,7 +496,7 @@ class MainActivity : Activity() {
     }
 
     private fun askAi(question: String) {
-        if (question.isBlank()) { aiStatus.text = "ابتدا سؤال خود را در کادر بالا بنویسید یا بگویید."; return }
+        if (question.isBlank()) { aiStatus.text = "ابتدا سؤال خود را با دکمهٔ شنیدن بگویید، سپس این دکمه را بزنید."; return }
         if (!ChatModel.installed(this)) {
             aiStatus.text = "مدل هوش مصنوعی نصب نیست. در تنظیمات آن را دریافت یا وارد کنید."
             setStatus("مدل پرسش و پاسخ نصب نیست؛ از بخش تنظیمات آن را به‌صورت اختیاری دریافت کنید.")
@@ -390,6 +548,20 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_CONTACTS) {
+            val pending = pendingContactCommand ?: return
+            pendingContactCommand = null
+            if (pending.second != workflowGeneration) return
+            val contactsGranted = permissions.indices.any {
+                permissions[it] == Manifest.permission.READ_CONTACTS && grantResults[it] == PackageManager.PERMISSION_GRANTED
+            }
+            if (contactsGranted) handleContactCommand(pending.first, pending.second)
+            else {
+                setStatus("بدون اجازهٔ مخاطبین فقط می‌توانم با شمارهٔ گفته‌شده تماس بگیرم یا پیامک آماده کنم.")
+                markWorkflow(WorkflowHistory.Stage.STOPPED, "اجازهٔ مخاطبین داده نشد", true, pending.second)
+            }
+            return
+        }
         if (requestCode == REQUEST_AUDIO) {
             if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) startListening()
             else setStatus("برای شنیدن فرمان باید اجازهٔ میکروفون را بدهید؛ فرمان نوشتاری همچنان کار می‌کند.")
@@ -576,7 +748,7 @@ class MainActivity : Activity() {
                 return
             }
             if (ChatModel.installed(this)) askAi(input)
-            else setStatus("فرمان را نشناختم. برای سؤال آزاد ابتدا مدل هوش مصنوعی را دریافت کنید.")
+            else { setStatus("فرمان را نشناختم. برای سؤال آزاد ابتدا مدل هوش مصنوعی را دریافت کنید."); scheduleQuickClose(3500L) }
             return
         }
         val generation = workflowGeneration
@@ -642,6 +814,16 @@ class MainActivity : Activity() {
                     }
                 }, 900)
             }
+            is VoiceCommand.Call, is VoiceCommand.Sms -> handleContactCommand(parsed, generation)
+            is VoiceCommand.SetAlarm -> deviceResult(DeviceActions.setAlarm(this, parsed.hour, parsed.minute), generation)
+            is VoiceCommand.SetTimer -> deviceResult(DeviceActions.setTimer(this, parsed.seconds), generation)
+            is VoiceCommand.Flashlight -> deviceResult(DeviceActions.flashlight(this, parsed.on), generation)
+            is VoiceCommand.Volume -> deviceResult(DeviceActions.volume(this, parsed.action), generation)
+            is VoiceCommand.SettingsPanel -> deviceResult(DeviceActions.settingsPanel(this, parsed.panel), generation)
+            VoiceCommand.TellTime -> deviceResult(DeviceActions.tellTime(), generation)
+            VoiceCommand.TellDate -> deviceResult(DeviceActions.tellDate(), generation)
+            VoiceCommand.Battery -> deviceResult(DeviceActions.battery(this), generation)
+            VoiceCommand.TakePhoto -> deviceResult(DeviceActions.takePhoto(this), generation)
             is VoiceCommand.Download -> confirmDownload(parsed.url)
             VoiceCommand.DownloadPrompt -> {
                 markWorkflow(WorkflowHistory.Stage.WAITING, "لینک مستقیم HTTPS از شما خواسته شد")
@@ -659,7 +841,7 @@ class MainActivity : Activity() {
             }
             else -> {
                 if (parsed is VoiceCommand.Tap && SensitiveActionPolicy.isUnsafeClick(parsed.label)) {
-                    setStatus("لمس صوتیِ دکمه‌های خرید، پرداخت، تأیید یا ارسال غیرفعال است؛ این کار را خودتان انجام دهید.")
+                    setStatus("لمس صوتیِ دکمه‌های خرید، پرداخت، حذف، تأیید یا ارسال غیرفعال است؛ این کار را خودتان انجام دهید.")
                     markWorkflow(WorkflowHistory.Stage.STOPPED, "کنترل حساس مجاز نیست", true, generation)
                     return
                 }
@@ -668,7 +850,7 @@ class MainActivity : Activity() {
                     markWorkflow(WorkflowHistory.Stage.STOPPED, "سرویس دسترس‌پذیری فعال نیست", true, generation)
                     AlertDialog.Builder(this).setTitle("کنترل برنامه‌های دیگر فعال نیست")
                         .setMessage("در تنظیمات دسترس‌پذیری، سرویس آری‌ویس را خودتان فعال کنید. سپس از کاشی آری‌ویس در تنظیمات سریع گوشی فرمان دهید تا به برنامهٔ قبلی برگردیم.")
-                        .setPositiveButton("بازکردن تنظیمات") { _, _ -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                        .setPositiveButton("بازکردن تنظیمات") { _, _ -> showAccessibilityGuide() }
                         .setNegativeButton("بعداً", null).show()
                     return
                 }
@@ -679,6 +861,69 @@ class MainActivity : Activity() {
                 executeInPreviousApp(parsed, 0, generation)
             }
         }
+    }
+
+    private fun deviceResult(result: DeviceActions.Result, generation: Int) {
+        if (result.ok) feedback(result.message, result.english) else setStatus(result.message)
+        markWorkflow(if (result.ok) WorkflowHistory.Stage.HANDOFF else WorkflowHistory.Stage.STOPPED,
+            result.message, true, generation)
+    }
+
+    /** Resolves the spoken name to one number. Several or fuzzy matches always go to a chooser. */
+    private fun handleContactCommand(command: VoiceCommand, generation: Int) {
+        val target = when (command) {
+            is VoiceCommand.Call -> command.target
+            is VoiceCommand.Sms -> command.target
+            else -> return
+        }
+        ContactResolver.asPhoneNumber(target)?.let { number ->
+            // A spoken number may be misheard, so it is dialled for the user to confirm, never called directly.
+            completeContactCommand(command, number, number, generation, fromExactContact = false)
+            return
+        }
+        if (checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+            pendingContactCommand = command to generation
+            markWorkflow(WorkflowHistory.Stage.WAITING, "اجازهٔ خواندن مخاطبین خواسته شد", generation = generation)
+            val wanted = if (command is VoiceCommand.Call)
+                arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE)
+            else arrayOf(Manifest.permission.READ_CONTACTS)
+            requestPermissions(wanted, REQUEST_CONTACTS)
+            return
+        }
+        val candidates = try { ContactResolver.find(this, target) } catch (_: Exception) { emptyList() }
+        val exact = ContactResolver.confident(candidates)
+        when {
+            exact != null -> completeContactCommand(command, exact.name, exact.number, generation, fromExactContact = true)
+            candidates.isEmpty() -> {
+                setStatus("مخاطبی به نام «$target» پیدا نشد.")
+                markWorkflow(WorkflowHistory.Stage.STOPPED, "مخاطب پیدا نشد", true, generation)
+            }
+            else -> {
+                markWorkflow(WorkflowHistory.Stage.WAITING, "انتخاب مخاطب با شماست", generation = generation)
+                val shown = candidates.take(12)
+                AlertDialog.Builder(this).setTitle("کدام «$target»؟")
+                    .setItems(shown.map { "${it.name}  ${it.number}" }.toTypedArray()) { _, index ->
+                        completeContactCommand(command, shown[index].name, shown[index].number, generation, fromExactContact = true)
+                    }
+                    .setNegativeButton("انصراف") { _, _ -> cancelActiveWorkflow() }
+                    .setOnCancelListener { cancelActiveWorkflow() }.show()
+            }
+        }
+    }
+
+    private fun completeContactCommand(command: VoiceCommand, name: String, number: String,
+                                       generation: Int, fromExactContact: Boolean) {
+        if (generation != workflowGeneration || isDestroyed) return
+        val result = when (command) {
+            is VoiceCommand.Call -> DeviceActions.call(this, number, fromExactContact &&
+                checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED)
+            is VoiceCommand.Sms -> DeviceActions.sms(this, number, command.body)
+            else -> return
+        }
+        if (result.ok) feedback("$name: ${result.message}", result.english) else setStatus(result.message)
+        markWorkflow(if (result.ok) WorkflowHistory.Stage.HANDOFF else WorkflowHistory.Stage.STOPPED,
+            if (result.ok) "به برنامهٔ ${if (command is VoiceCommand.Call) "تلفن" else "پیامک"} تحویل شد" else result.message,
+            true, generation)
     }
 
     private fun executeInPreviousApp(command: VoiceCommand, attempt: Int, generation: Int) {
@@ -718,7 +963,7 @@ class MainActivity : Activity() {
             markWorkflow(WorkflowHistory.Stage.STOPPED, "دسترس‌پذیری فعال نیست؛ اپ باز نشد", true)
             AlertDialog.Builder(this).setTitle("مجوز لازم است")
                 .setMessage("کنترل صفحه فقط پس از فعال‌سازی دستی سرویس آری‌ویس در تنظیمات دسترس‌پذیری ممکن است.")
-                .setPositiveButton("تنظیمات") { _, _ -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                .setPositiveButton("تنظیمات") { _, _ -> showAccessibilityGuide() }
                 .setNegativeButton("بعداً", null).show()
             return
         }
@@ -1031,6 +1276,13 @@ class MainActivity : Activity() {
     }
     private fun setStatus(message: String) { status.text = message }
 
+    /** Download progress must be visible where the button is (settings), not only on the home page. */
+    private fun showVoiceDownloadStatus(message: String) {
+        setStatus(message)
+        voiceDownloadStatus.text = message
+        voiceDownloadStatus.visibility = View.VISIBLE
+    }
+
     @Deprecated("System document picker result")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
@@ -1096,6 +1348,8 @@ class MainActivity : Activity() {
         stopListening()
         // A model may still be loading on a worker; that worker closes it if this activity is destroyed.
         model?.close(); model = null
+        // The native llama.cpp model holds hundreds of MB; free it with the activity.
+        if (!aiBusy) { chat?.unload(); chat = null }
         tts?.stop(); tts?.shutdown()
         super.onDestroy()
     }

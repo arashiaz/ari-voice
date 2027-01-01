@@ -1,7 +1,12 @@
 package com.arashiaz.arivoice
 
 import android.accessibilityservice.AccessibilityService
+import android.graphics.PixelFormat
 import android.graphics.Rect
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.os.Bundle
@@ -14,12 +19,55 @@ class VoiceAccessibilityService : AccessibilityService() {
             private set
     }
 
-    override fun onServiceConnected() { active = this }
+    private var edgeView: View? = null
+
+    override fun onServiceConnected() {
+        active = this
+        updateEdgeButton()
+        EdgeOverlayService.sync(this)
+        VoiceWidgetProvider.refresh(this)
+    }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
     override fun onInterrupt() = Unit
     override fun onDestroy() {
+        hideEdgeButton()
         if (active === this) active = null
+        EdgeOverlayService.sync(this)
         super.onDestroy()
+    }
+
+    /** Floating handle on the screen edge (like a side panel). Shown only when the user turns it on. */
+    fun updateEdgeButton() {
+        if (QuickAccess.edgeEnabled(this)) showEdgeButton() else hideEdgeButton()
+    }
+
+    private fun showEdgeButton() {
+        if (edgeView != null) return
+        val density = resources.displayMetrics.density
+        val view = View(this).apply {
+            background = GradientDrawable().apply {
+                cornerRadius = 10 * density
+                setColor(0xCC3756B8.toInt())
+            }
+            contentDescription = getString(R.string.edge_description)
+            setOnClickListener { QuickAccess.startListening(this@VoiceAccessibilityService) }
+        }
+        val params = WindowManager.LayoutParams(
+            (12 * density).toInt(), (88 * density).toInt(),
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.END or Gravity.CENTER_VERTICAL }
+        try {
+            (getSystemService(WINDOW_SERVICE) as WindowManager).addView(view, params)
+            edgeView = view
+        } catch (_: Exception) { /* Overlay refused by the system; the tile and widget still work. */ }
+    }
+
+    private fun hideEdgeButton() {
+        val view = edgeView ?: return
+        edgeView = null
+        try { (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(view) } catch (_: Exception) {}
     }
 
     enum class SearchStep { WAIT_FOR_APP, OPENED_SEARCH, WAIT_FOR_FIELD, ENTERED_QUERY, SUBMITTED, AMBIGUOUS, NO_SEARCH_UI }
@@ -154,6 +202,9 @@ class VoiceAccessibilityService : AccessibilityService() {
         VoiceCommand.Back -> performGlobalAction(GLOBAL_ACTION_BACK)
         VoiceCommand.Home -> performGlobalAction(GLOBAL_ACTION_HOME)
         VoiceCommand.Notifications -> performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
+        VoiceCommand.Recents -> performGlobalAction(GLOBAL_ACTION_RECENTS)
+        VoiceCommand.Screenshot -> Build.VERSION.SDK_INT >= 28 && performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT)
+        VoiceCommand.LockScreen -> Build.VERSION.SDK_INT >= 28 && performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
         else -> false
     }
 

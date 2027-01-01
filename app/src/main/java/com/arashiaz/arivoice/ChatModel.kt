@@ -19,8 +19,6 @@ object ChatModel {
     /** Copy user selected GGUF into private storage. Call off the UI thread, never while inference is active. */
     fun import(context: Context, uri: Uri) {
         val staging = File(context.filesDir, "assistant-partial.gguf")
-        val backup = File(context.filesDir, "assistant-backup.gguf")
-        val current = file(context)
         staging.delete()
         try {
             val input = context.contentResolver.openInputStream(uri) ?: error("فایل باز نشد")
@@ -35,14 +33,24 @@ object ChatModel {
                     output.write(buffer, 0, count)
                 }
             } }
-            require(valid(staging)) { "فایل GGUF معتبر نیست یا ناقص است" }
-            backup.delete()
-            if (current.exists()) require(current.renameTo(backup)) { "انتقال مدل قبلی ناموفق بود" }
-            if (!staging.renameTo(current)) {
-                if (backup.exists()) backup.renameTo(current)
-                error("ذخیره مدل ناموفق بود")
-            }
-            backup.delete()
+            installStaged(context, staging)
         } finally { staging.delete() }
+    }
+
+    /** Partial file for direct downloads, on the same volume as the model so install is a rename, not a copy. */
+    fun downloadTarget(context: Context) = File(context.filesDir, "assistant-download.gguf")
+
+    /** Validates a finished file inside filesDir and swaps it in atomically, keeping the old model on failure. */
+    fun installStaged(context: Context, staged: File) {
+        val backup = File(context.filesDir, "assistant-backup.gguf")
+        val current = file(context)
+        require(valid(staged)) { "فایل GGUF معتبر نیست یا ناقص است" }
+        backup.delete()
+        if (current.exists()) require(current.renameTo(backup)) { "انتقال مدل قبلی ناموفق بود" }
+        if (!staged.renameTo(current)) {
+            if (backup.exists()) backup.renameTo(current)
+            error("ذخیره مدل ناموفق بود")
+        }
+        backup.delete()
     }
 }

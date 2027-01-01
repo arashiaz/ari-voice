@@ -10,9 +10,9 @@ android {
     defaultConfig {
         applicationId = "com.arashiaz.arivoice"
         minSdk = 26
-        targetSdk = 34
-        versionCode = 6
-        versionName = "0.4.1"
+        targetSdk = 35
+        versionCode = 7
+        versionName = "0.5.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Normal phone APK stays arm64-only; opt-in x86_64 build is for CI emulator smoke tests.
         ndk { abiFilters += if (providers.gradleProperty("emulatorBuild").isPresent) listOf("x86_64") else listOf("arm64-v8a") }
